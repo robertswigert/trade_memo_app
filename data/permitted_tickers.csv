@@ -53,6 +53,7 @@ LP* Comdty
 COB* Comdty
 TZT* Comdty
 IR* Comdty
+NQ* Index
 
 # --- Common single-name equities used in past trades ---
 JPM US Equity
@@ -129,3 +130,4 @@ IWD US Equity
 IWF US Equity
 AIBN US Equity
 LQD US Equity
+NVDA US Equity
