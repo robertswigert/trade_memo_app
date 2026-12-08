@@ -317,3 +317,29 @@ def gmp_daily_returns(tri: pd.DataFrame, weights: pd.Series, method: str = "mark
     r = (wv * rets.fillna(0.0)).sum(axis=1, min_count=1)
     r[wv.sum(axis=1) == 0] = np.nan
     return r.dropna().rename("gmp_ret")
+
+
+# ---------------------------------------------------------------------------
+# Ticker aliases (price one ticker as another, e.g. discontinued LIBOR swaps -> SOFR)
+# ---------------------------------------------------------------------------
+ALIASES_PATH = BASE_DIR / "data" / "ticker_aliases.csv"
+
+
+def load_aliases(path: Path = ALIASES_PATH) -> dict[str, str]:
+    """{normalized from_ticker: normalized to_ticker}. Missing file = no aliases."""
+    if not Path(path).exists():
+        return {}
+    df = pd.read_csv(path, keep_default_na=False)
+    return {normalize_ticker(a): normalize_ticker(b)
+            for a, b in zip(df["from_ticker"], df["to_ticker"]) if a and b}
+
+
+def apply_aliases(specs: list[TradeSpec], aliases: dict[str, str]) -> None:
+    """Rewrites leg tickers in place and records a note on the trade. The
+    stored (student-typed) ticker in the database is never changed."""
+    for spec in specs:
+        for leg in spec.legs:
+            new = aliases.get(leg.ticker)
+            if new and new != leg.ticker:
+                spec.problems.append(f"priced as {new} (alias for {leg.ticker})")
+                leg.ticker = new
