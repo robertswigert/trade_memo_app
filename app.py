@@ -19,6 +19,7 @@ import streamlit as st
 
 import db
 import export_blotter
+import perf_views
 import team_codes
 from validation import check_trade_tickers, check_ticker
 
@@ -28,7 +29,7 @@ CBS_LOGO_PATH = BASE_DIR / "assets" / "cbs_hermes_icon.png"
 st.set_page_config(
     page_title="GMI Trade Memo",
     page_icon=str(CBS_LOGO_PATH) if CBS_LOGO_PATH.exists() else "\U0001F4C8",
-    layout="centered",
+    layout="wide",
 )
 if CBS_LOGO_PATH.exists():
     # Places the CBS icon at the top of the sidebar (Streamlit's standard
@@ -371,32 +372,39 @@ def team_portal():
 
     st.success(f"Logged in as designated submitter for {team} ({section}).")
 
-    trades = db.get_team_trades(section, team)
-    for trade in trades:
-        st.divider()
-        if trade["status"] == "submitted":
-            submitted_trade_view(trade)
-        else:
-            trade_form(trade, section, team)
+    tab_memo, tab_team, tab_class = st.tabs(
+        ["Trade memos", "My team's performance", "Class performance"])
+    with tab_team:
+        perf_views.team_performance(section, team)
+    with tab_class:
+        perf_views.class_performance(viewer_team=team, key_prefix="team_class")
+    with tab_memo:
+        trades = db.get_team_trades(section, team)
+        for trade in trades:
+            st.divider()
+            if trade["status"] == "submitted":
+                submitted_trade_view(trade)
+            else:
+                trade_form(trade, section, team)
 
-    st.divider()
-    existing_nos = {t["trade_no"] for t in trades}
-    remaining = [n for n in range(1, db.MAX_TRADES_PER_TEAM + 1) if n not in existing_nos]
-    if not remaining:
-        st.info(f"Your team has already used all {db.MAX_TRADES_PER_TEAM} trade slots for the semester.")
-    else:
-        st.subheader("Start a new trade")
-        if len(remaining) > 1:
-            st.caption(
-                "Trades don't need to be started in order -- pick whichever "
-                "slot you're ready to work on. (A trade does NOT need to be "
-                "submitted, or even saved as a draft, before you can start "
-                "another one.)"
-            )
-            chosen = st.selectbox("Trade number", remaining, key="new_trade_no_select")
+        st.divider()
+        existing_nos = {t["trade_no"] for t in trades}
+        remaining = [n for n in range(1, db.MAX_TRADES_PER_TEAM + 1) if n not in existing_nos]
+        if not remaining:
+            st.info(f"Your team has already used all {db.MAX_TRADES_PER_TEAM} trade slots for the semester.")
         else:
-            chosen = remaining[0]
-        trade_form({"trade_no": chosen}, section, team)
+            st.subheader("Start a new trade")
+            if len(remaining) > 1:
+                st.caption(
+                    "Trades don't need to be started in order -- pick whichever "
+                    "slot you're ready to work on. (A trade does NOT need to be "
+                    "submitted, or even saved as a draft, before you can start "
+                    "another one.)"
+                )
+                chosen = st.selectbox("Trade number", remaining, key="new_trade_no_select")
+            else:
+                chosen = remaining[0]
+            trade_form({"trade_no": chosen}, section, team)
 
 
 def instructor_portal():
@@ -407,6 +415,16 @@ def instructor_portal():
             st.error("Incorrect instructor code.")
         return
 
+    tab_tools, tab_class, tab_pnl = st.tabs(["Memos & teams", "Class performance", "P&L data"])
+    with tab_class:
+        perf_views.class_performance(viewer_team=None, key_prefix="instr_class")
+    with tab_pnl:
+        perf_views.instructor_data_status()
+    with tab_tools:
+        _instructor_tools()
+
+
+def _instructor_tools():
     trades = db.all_trades()
     submitted = [t for t in trades if t["status"] == "submitted"]
     drafts = [t for t in trades if t["status"] == "draft"]
@@ -453,7 +471,8 @@ def instructor_portal():
             )
 
         selected = st.selectbox(
-            "Select a trade", trades, format_func=_trade_label, key="correct_trade_select",
+            "Select a trade", [dict(t) for t in trades], format_func=_trade_label,
+            key="correct_trade_select",
         )
 
         if selected:
@@ -542,6 +561,8 @@ def instructor_portal():
                     st.write(f"- `{field}`: {vals['old']} \u2192 {vals['new']}")
                 st.markdown("---")
 
+
+
     # --- Add missing teams (safe, non-destructive): the action for the
     # common case of adding a couple of teams mid-semester. Existing teams
     # and their already-distributed codes are never touched.
@@ -552,9 +573,6 @@ def instructor_portal():
 
     existing_pairs_for_add = {(r["section"], r["team"]) for r in db.list_teams()}
     missing_pairs = sorted(roster_pairs_for_add - existing_pairs_for_add)
-
-    st.divider()
-    st.subheader("Team access codes")
 
     with st.expander(
         f"\u2795 Add teams from roster not yet in the database (safe)"

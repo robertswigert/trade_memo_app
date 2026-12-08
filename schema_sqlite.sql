@@ -71,3 +71,47 @@ CREATE TABLE IF NOT EXISTS trade_corrections (
     reason       TEXT NOT NULL,
     changes      TEXT NOT NULL   -- JSON: {"field": {"old": ..., "new": ...}, ...}
 );
+
+-- ---------------------------------------------------------------------
+-- P&L tracking (written weekly by update_pnl.py from the Bloomberg laptop;
+-- read-only for the Streamlit app). The whole snapshot is replaced on every
+-- update, inside one transaction, so students never see a half-written run.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS pnl_daily (
+    trade_id   INTEGER NOT NULL,
+    pnl_date   TEXT    NOT NULL,       -- YYYY-MM-DD
+    trade_ret  REAL    NOT NULL,       -- cumulative trade return since inception (decimal: 0.05 = +5%)
+    leg1_ret   REAL,                   -- cumulative leg returns, direction-adjusted
+    leg2_ret   REAL,
+    PRIMARY KEY (trade_id, pnl_date)
+);
+
+CREATE TABLE IF NOT EXISTS pnl_trade_status (
+    trade_id    INTEGER PRIMARY KEY,
+    state       TEXT NOT NULL,         -- 'ok' | 'pending' | 'no_data'
+    base_date   TEXT,                  -- entry-price date
+    last_date   TEXT,                  -- last date with a P&L row (exit date if closed)
+    exit_reason TEXT,                  -- 'open' | 'end_date' | 'take_profit' | 'stop_loss' | 'leg_limits'
+    note        TEXT,
+    updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pnl_benchmark (
+    bench_date TEXT PRIMARY KEY,
+    gmp_ret    REAL NOT NULL           -- Global Market Portfolio daily return (decimal)
+);
+
+CREATE TABLE IF NOT EXISTS pnl_runs (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_at     TEXT NOT NULL,
+    asof_date  TEXT,
+    n_trades   INTEGER,
+    n_priced   INTEGER,
+    n_missing  INTEGER,
+    note       TEXT
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);

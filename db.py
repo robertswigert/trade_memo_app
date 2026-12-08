@@ -234,12 +234,13 @@ def delete_trades_for_teams(pairs: list[tuple[str, str]]) -> int:
     deleted = 0
     with get_conn() as conn:
         for section, team in pairs:
-            _run(
-                conn,
-                "DELETE FROM trade_corrections WHERE trade_id IN "
-                "(SELECT id FROM trades WHERE section = ? AND team = ?)",
-                (section, team),
-            )
+            for tbl in ("trade_corrections", "pnl_daily", "pnl_trade_status"):
+                _run(
+                    conn,
+                    f"DELETE FROM {tbl} WHERE trade_id IN "
+                    "(SELECT id FROM trades WHERE section = ? AND team = ?)",
+                    (section, team),
+                )
             cur = _run(conn, "DELETE FROM trades WHERE section = ? AND team = ?", (section, team))
             deleted += cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
     return deleted
@@ -262,6 +263,8 @@ def delete_teams(pairs: list[tuple[str, str]]) -> int:
 def delete_all_trades() -> None:
     with get_conn() as conn:
         _run(conn, "DELETE FROM trade_corrections")
+        _run(conn, "DELETE FROM pnl_daily")
+        _run(conn, "DELETE FROM pnl_trade_status")
         _run(conn, "DELETE FROM trades")
 
 
@@ -353,3 +356,88 @@ def get_corrections(trade_id: int) -> list:
             "SELECT * FROM trade_corrections WHERE trade_id = ? ORDER BY corrected_at DESC",
             (trade_id,),
         ).fetchall()
+
+
+# --------------------------------------------------------------------------
+# P&L tracking (weekly snapshot written by update_pnl.py, read by the app)
+# --------------------------------------------------------------------------
+
+def _bulk_insert(conn, table: str, cols: list[str], rows: list[tuple]) -> None:
+    if not rows:
+        return
+    col_sql = ", ".join(cols)
+    if BACKEND == "postgres":
+        import psycopg2.extras
+        cur = conn.cursor()
+        psycopg2.extras.execute_values(
+            cur, f"INSERT INTO {table} ({col_sql}) VALUES %s", rows, page_size=1000
+        )
+    else:
+        marks = ", ".join("?" for _ in cols)
+        conn.executemany(f"INSERT INTO {table} ({col_sql}) VALUES ({marks})", rows)
+
+
+def replace_pnl_snapshot(
+    daily_rows: list[tuple],     # (trade_id, pnl_date, trade_ret, leg1_ret, leg2_ret)
+    status_rows: list[tuple],    # (trade_id, state, base_date, last_date, exit_reason, note)
+    bench_rows: list[tuple],     # (bench_date, gmp_ret)
+    run_info: dict,
+) -> None:
+    """Atomically replaces the entire P&L snapshot. Everything is deleted and
+    re-inserted in ONE transaction, so a reader sees either the old snapshot or
+    the new one, never a mixture."""
+    now = _now()
+    with get_conn() as conn:
+        _run(conn, "DELETE FROM pnl_daily")
+        _run(conn, "DELETE FROM pnl_trade_status")
+        _run(conn, "DELETE FROM pnl_benchmark")
+        _bulk_insert(conn, "pnl_daily",
+                     ["trade_id", "pnl_date", "trade_ret", "leg1_ret", "leg2_ret"], daily_rows)
+        _bulk_insert(conn, "pnl_trade_status",
+                     ["trade_id", "state", "base_date", "last_date", "exit_reason", "note", "updated_at"],
+                     [tuple(r) + (now,) for r in status_rows])
+        _bulk_insert(conn, "pnl_benchmark", ["bench_date", "gmp_ret"], bench_rows)
+        _run(
+            conn,
+            "INSERT INTO pnl_runs (run_at, asof_date, n_trades, n_priced, n_missing, note) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (now, run_info.get("asof_date"), run_info.get("n_trades"),
+             run_info.get("n_priced"), run_info.get("n_missing"), run_info.get("note")),
+        )
+
+
+def get_pnl_daily() -> list:
+    with get_conn() as conn:
+        return _run(conn, "SELECT trade_id, pnl_date, trade_ret, leg1_ret, leg2_ret "
+                          "FROM pnl_daily ORDER BY trade_id, pnl_date").fetchall()
+
+
+def get_pnl_status() -> list:
+    with get_conn() as conn:
+        return _run(conn, "SELECT * FROM pnl_trade_status ORDER BY trade_id").fetchall()
+
+
+def get_pnl_benchmark() -> list:
+    with get_conn() as conn:
+        return _run(conn, "SELECT bench_date, gmp_ret FROM pnl_benchmark ORDER BY bench_date").fetchall()
+
+
+def get_last_pnl_run():
+    with get_conn() as conn:
+        return _run(conn, "SELECT * FROM pnl_runs ORDER BY id DESC LIMIT 1").fetchone()
+
+
+def get_setting(key: str, default: str | None = None) -> str | None:
+    with get_conn() as conn:
+        row = _run(conn, "SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row and row["value"] is not None else default
+
+
+def set_setting(key: str, value: str) -> None:
+    with get_conn() as conn:
+        _run(
+            conn,
+            "INSERT INTO app_settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            (key, value),
+        )

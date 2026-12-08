@@ -68,3 +68,43 @@ CREATE TABLE IF NOT EXISTS trade_corrections (
     reason       TEXT NOT NULL,
     changes      TEXT NOT NULL
 );
+
+-- P&L tracking -- see schema_sqlite.sql for the full explanation.
+CREATE TABLE IF NOT EXISTS pnl_daily (
+    trade_id   INTEGER NOT NULL,
+    pnl_date   TEXT    NOT NULL,
+    trade_ret  DOUBLE PRECISION NOT NULL,
+    leg1_ret   DOUBLE PRECISION,
+    leg2_ret   DOUBLE PRECISION,
+    PRIMARY KEY (trade_id, pnl_date)
+);
+
+CREATE TABLE IF NOT EXISTS pnl_trade_status (
+    trade_id    INTEGER PRIMARY KEY,
+    state       TEXT NOT NULL,
+    base_date   TEXT,
+    last_date   TEXT,
+    exit_reason TEXT,
+    note        TEXT,
+    updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pnl_benchmark (
+    bench_date TEXT PRIMARY KEY,
+    gmp_ret    DOUBLE PRECISION NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS pnl_runs (
+    id         SERIAL PRIMARY KEY,
+    run_at     TEXT NOT NULL,
+    asof_date  TEXT,
+    n_trades   INTEGER,
+    n_priced   INTEGER,
+    n_missing  INTEGER,
+    note       TEXT
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
