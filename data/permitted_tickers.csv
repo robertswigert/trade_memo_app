@@ -55,6 +55,7 @@ TZT* Comdty
 IR* Comdty
 NQ* Index
 LP* Comdty
+BLP* Comdty
 
 # --- Common single-name equities used in past trades ---
 JPM US Equity
